@@ -333,13 +333,13 @@ void main() {
       expect(find.byKey(const ValueKey('live-qr')), findsOneWidget);
       expect(find.text('QR Active'), findsOneWidget);
       scanned = true;
-      await tester.pump(const Duration(seconds: 12));
+      await tester.pump(const Duration(seconds: 23));
       await tester.pump();
       expect(find.text('Already Verified'), findsOneWidget);
       expect(find.byKey(const ValueKey('live-qr')), findsNothing);
       id = 'lunch';
       scanned = false;
-      await tester.pump(const Duration(seconds: 7));
+      await tester.pump(const Duration(seconds: 33));
       await tester.pump();
       expect(find.byKey(const ValueKey('live-qr')), findsNothing);
       await tester.pump(const Duration(seconds: 13));
@@ -351,7 +351,7 @@ void main() {
       expect(find.byKey(const ValueKey('live-qr')), findsOneWidget);
       expect(find.text('QR Active'), findsOneWidget);
       open = false;
-      await tester.pump(const Duration(seconds: 7));
+      await tester.pump(const Duration(seconds: 33));
       await tester.pump();
       expect(find.text('Counter CLOSED'), findsOneWidget);
       expect(find.text('QR Active'), findsNothing);
@@ -410,7 +410,7 @@ void main() {
     await tester.pump();
     expect(calls, 2);
     open = false;
-    await tester.pump(const Duration(seconds: 7));
+    await tester.pump(const Duration(seconds: 33));
     gate.complete({'_status': 200, 'scanned': false});
     await tester.pump();
     expect(find.text('Counter CLOSED'), findsOneWidget);
@@ -442,7 +442,7 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('live-qr')), findsOneWidget);
     id = 'new';
-    await tester.pump(const Duration(seconds: 7));
+    await tester.pump(const Duration(seconds: 33));
     await tester.pump();
     expect(find.text('Generate QR'), findsOneWidget);
     expect(find.byKey(const ValueKey('live-qr')), findsNothing);

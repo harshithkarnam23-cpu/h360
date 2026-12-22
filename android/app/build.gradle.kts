@@ -1,9 +1,12 @@
 plugins {
     id("com.android.application")
-    id("com.google.gms.google-services")
+    id("com.google.gms.google-services") apply false
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val preview = providers.gradleProperty("preview").isPresent
+if (!preview) apply(plugin = "com.google.gms.google-services")
 
 android {
     namespace = "com.example.hostel_finalized"
@@ -19,6 +22,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.hostel_finalized"
+        if (preview) applicationIdSuffix = ".preview"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -31,6 +35,7 @@ android {
         versionName = flutter.versionName
     }
 
+    if (preview) sourceSets.getByName("release").manifest.srcFile("src/preview/AndroidManifest.xml")
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
