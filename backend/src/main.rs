@@ -1,3 +1,4 @@
+mod security;
 use aws_sdk_cloudfront::types::{InvalidationBatch, Paths};
 use aws_sdk_dynamodb::types::AttributeValue;
 use aws_sdk_s3::presigning::PresigningConfig;
@@ -116,14 +117,22 @@ struct NoticesJson {
 fn json_response(status: u16, body: serde_json::Value) -> Result<Response<Body>, Error> {
     Ok(Response::builder()
         .status(status)
+        .header("cache-control","no-store")
         .header("content-type", "application/json")
         .body(Body::Text(body.to_string()))?)
 }
 
 fn check_admin_header(req: &Request, expected: &Option<String>) -> bool {
+    if let Some(s) = security::identity(req) {
+        if matches!(req.uri().path(), "/admin/reports/list" | "/admin/counter/report") {
+            return s.role == "super_admin";
+        }
+        return matches!(s.role.as_str(), "mess_admin" | "super_admin")
+            && !s.hostel.is_empty() && security::input(req)["hostel_id"] == s.hostel;
+    }
     match expected {
-        None => true,
-        Some(secret) if secret.is_empty() => true,
+        None => false,
+        Some(secret) if secret.trim().len()<32 => false,
         Some(secret) => req
             .headers()
             .get("x-admin-secret")
@@ -272,13 +281,14 @@ async fn send_event(
     }
     let body = serde_json::json!({ "message": message });
 
-    let _ = client
+    let delivered = client
         .post(url)
         .timeout(std::time::Duration::from_secs(2))
         .bearer_auth(access_token)
         .json(&body)
         .send()
         .await;
+    if !matches!(delivered, Ok(ref response) if response.status().is_success()) { eprintln!("topic notification failed"); }
 }
 
 async fn invalidate_cloudfront(state: &AppState, path: &str) {
@@ -965,29 +975,7 @@ async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<
         );
     }
     if let (Some(slot), Some(sig)) = (payload.slot, payload.sig.as_deref()) {
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
-        let current_slot = Utc::now().timestamp() / 30;
-        if current_slot.abs_diff(slot) > 1 {
-            return json_response(
-                403,
-                serde_json::json!({ "color": "RED", "status": "QR_EXPIRED", "message": "QR expired (>30s)" }),
-            );
-        }
-        let secret = env::var("QR_HMAC_SECRET")?;
-        if secret.is_empty() {
-            return Err("Missing QR_HMAC_SECRET".into());
-        }
-        let msg = format!(
-            "{}|{}|{}|{}",
-            payload.user_id, payload.hostel_id, payload.counter_id, slot
-        );
-        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
-            .map_err(|e| lambda_http::Error::from(format!("HMAC error: {e}")))?;
-        mac.update(msg.as_bytes());
-        let expected_full = hex::encode(mac.finalize().into_bytes());
-        let expected = &expected_full[..16];
-        if sig != expected {
+        if !security::valid(&payload,slot,sig)? {
             return json_response(
                 403,
                 serde_json::json!({ "color": "RED", "status": "INVALID_QR", "message": "Invalid QR signature" }),
@@ -1001,7 +989,7 @@ async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<
     let now = Utc::now();
     let now_ts = now.timestamp();
     let now_str = now.to_rfc3339();
-    let uid_for_fcm = payload.user_id.clone();
+
     let scan_pk = payload.counter_id.clone();
     let scan_sk = payload.user_id.clone();
     let open = ConditionCheck::builder()
@@ -1102,9 +1090,8 @@ async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<
         );
     }
 
-    // Notify this exact student's phone via silent FCM so their QR flips to GREEN/ORANGE immediately
-    let fcm_event = format!("user_scanned:{meal_type}:{now_ts}");
-    send_fcm_topic_message(&format!("user_{uid_for_fcm}"), &fcm_event, None, None).await;
+    // DynamoDB Streams delivers the committed INSERT to the notification worker.
+
 
     let color = if meal_type == "veg" {
         "GREEN"
@@ -1552,6 +1539,9 @@ async fn handle_report_download(state: &AppState, req: Request) -> Result<Respon
         );
     };
 
+    if !key.starts_with(&state.object_prefix) || !key.ends_with(".xlsx") || key.contains("..") {
+        return security::denied();
+    }
     let presign_cfg = PresigningConfig::expires_in(Duration::from_secs(900))?;
     let presigned = state
         .s3
@@ -1605,39 +1595,6 @@ async fn handle_login(state: &AppState, req: Request) -> Result<Response<Body>, 
         .await?;
 
     let Some(item) = res.item() else {
-        // Fallback: check test_users table (partition key: netid) for students
-        let test_res = state
-            .ddb
-            .get_item()
-            .table_name("test_users")
-            .key("netid", AttributeValue::S(net_id.clone()))
-            .send()
-            .await;
-
-        if let Ok(t) = test_res {
-            if let Some(t_item) = t.item() {
-                if attr_str(t_item, "password") == payload.password {
-                    return json_response(
-                        200,
-                        serde_json::json!({
-                            "ok": true,
-                            "net_id": net_id,
-                            "role": "student",
-                            "hostel_id": "SRM_IST_MAIN",
-                            "profile": {
-                                "net_id": net_id,
-                                "name": attr_str(t_item, "name"),
-                                "email": attr_str(t_item, "email"),
-                                "hostel": attr_str(t_item, "hostel"),
-                                "room_number": attr_str(t_item, "room_number"),
-                                "laundry": attr_str(t_item, "laundry")
-                            }
-                        }),
-                    );
-                }
-            }
-        }
-
         return json_response(
             401,
             serde_json::json!({ "ok": false, "error": "Invalid NetID or password" }),
@@ -1654,18 +1611,14 @@ async fn handle_login(state: &AppState, req: Request) -> Result<Response<Body>, 
 
     let role = attr_str(item, "role");
     let hostel_id = attr_str(item, "hostel_id");
-    let hostel_id = if hostel_id.is_empty() {
-        "SRM_IST_MAIN".to_string()
-    } else {
-        hostel_id
-    };
-
+    if role.is_empty() || hostel_id.is_empty() { return security::denied(); }
+    let session = security::mint(&net_id,&hostel_id,&role)?;
     json_response(
         200,
         serde_json::json!({
             "ok": true,
-            "net_id": net_id,
-            "role": if role.is_empty() { "student".to_string() } else { role },
+            "net_id": net_id, "session":session,
+            "role": role,
             "hostel_id": hostel_id
         }),
     )
@@ -1756,7 +1709,7 @@ async fn handle_student_scan_status(
 
     let hostel = params.first("hostel_id").unwrap_or("SRM_IST_MAIN");
     let current = active_counter(state, hostel).await?;
-    if !current.is_null() && (current["status"] != "open" || current["counter_id"] != counter_id) {
+    if current["status"] != "open" || current["counter_id"] != counter_id {
         return json_response(
             200,
             serde_json::json!({"ok":true,"scanned":false,"counter_open":false,"counter":current}),
@@ -1773,6 +1726,7 @@ async fn handle_student_scan_status(
         .await?;
 
     if let Some(prev) = existing.item() {
+        if attr_str(prev,"hostel_id") != hostel {return security::denied()}
         let meal_type = attr_str(prev, "meal_type");
         let scanned_epoch: i64 = prev
             .get("scanned_epoch")
@@ -1836,8 +1790,9 @@ async fn handle_student_profile(state: &AppState, req: Request) -> Result<Respon
     let test_res = state
         .ddb
         .get_item()
-        .table_name("test_users")
-        .key("netid", AttributeValue::S(net_id.clone()))
+        .table_name(&state.table_name)
+        .key("pk", AttributeValue::S(format!("USER#{net_id}")))
+        .key("sk", AttributeValue::S("PROFILE".into()))
         .send()
         .await?;
 
@@ -1863,6 +1818,26 @@ async fn router(state: AppState, req: Request) -> Result<Response<Body>, Error> 
     let method = req.method().as_str();
     let path = req.uri().path();
 
+    if path.starts_with("/student/") || path=="/admin/counter/scan" {
+        let Some(s)=security::identity(&req) else {return security::denied()};
+        let q=req.query_string_parameters();
+        let b=security::input(&req);
+        let (uid,hostel)=match path{
+            "/student/profile"=>(q.first("net_id").unwrap_or(""),s.hostel.as_str()),
+            "/student/device"|"/student/issue"=>(s.sub.as_str(),s.hostel.as_str()),
+            "/admin/counter/scan"=>{
+                if b["scanned_by"]!=s.sub {return security::denied()}
+                (s.sub.as_str(),b["hostel_id"].as_str().unwrap_or(""))
+            },
+            _=>(q.first("user_id").unwrap_or(""),q.first("hostel_id").unwrap_or("")),
+        };
+        if !security::allowed(&s,path,uid,hostel){return security::denied()}
+        match (method,path){
+          ("POST","/student/issue")=>return security::issue(&state,&s,&b).await,
+          ("POST","/student/device")=>return security::device(&state,&s,&b).await,
+          _=>{}
+        }
+    }
     match (method, path) {
         ("GET", "/health") => json_response(
             200,
@@ -1886,19 +1861,21 @@ async fn router(state: AppState, req: Request) -> Result<Response<Body>, Error> 
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    if env::var("SESSION_SECRET").ok()==env::var("QR_HMAC_SECRET").ok(){return Err("Use separate signing keys".into())}
+    for name in ["QR_HMAC_SECRET","SESSION_SECRET"] {
+        if env::var(name)?.trim().len()<32 {return Err("Signing keys must be provisioned".into())}
+    }
     let config = aws_config::load_from_env().await;
     let state = AppState {
         ddb: aws_sdk_dynamodb::Client::new(&config),
         s3: aws_sdk_s3::Client::new(&config),
         cf: aws_sdk_cloudfront::Client::new(&config),
-        table_name: env::var("TABLE_NAME").unwrap_or_else(|_| "mess_menu".to_string()),
-        counters_table: env::var("COUNTERS_TABLE").unwrap_or_else(|_| "meal_counters".to_string()),
-        scans_table: env::var("SCANS_TABLE").unwrap_or_else(|_| "meal_scans".to_string()),
-        bucket_name: env::var("BUCKET_NAME")
-            .unwrap_or_else(|_| "hostel-static-984021555028".to_string()),
+        table_name: env::var("TABLE_NAME")?,
+        counters_table: env::var("COUNTERS_TABLE")?,
+        scans_table: env::var("SCANS_TABLE")?,
+        bucket_name: env::var("BUCKET_NAME")?,
         object_prefix: env::var("OBJECT_PREFIX").unwrap_or_default(),
-        reports_bucket: env::var("REPORTS_BUCKET")
-            .unwrap_or_else(|_| "hostel-reports-permanent-984021555028".to_string()),
+        reports_bucket: env::var("REPORTS_BUCKET")?,
         distribution_id: env::var("CLOUDFRONT_DISTRIBUTION_ID").ok(),
         admin_secret: env::var("ADMIN_SECRET").ok(),
     };

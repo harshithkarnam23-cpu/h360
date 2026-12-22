@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
-import 'package:crypto/crypto.dart';
+
 import 'package:excel/excel.dart' as xl;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -24,9 +24,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const String kApiBase =
-    'https://jqe6yypbrvrp4lpoqu3x2bwnqy0nyyaa.lambda-url.ap-south-1.on.aws';
-const String kCdnBase = 'https://d3opuiwahec5k1.cloudfront.net';
+const kApiBase = String.fromEnvironment('H360_API');
+const kCdnBase = String.fromEnvironment('H360_CDN');
+String? _sessionToken;
 const String kDefaultHostel = 'SRM_IST_MAIN';
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.system);
 final GlobalKey<ThemeRevealHostState> themeRevealKey =
@@ -49,22 +49,6 @@ bool _isDarkTheme(BuildContext context) {
     return MediaQuery.platformBrightnessOf(context) == Brightness.dark;
   }
   return mode == ThemeMode.dark;
-}
-
-const String kQrHmacSecret = String.fromEnvironment('QR_HMAC_SECRET');
-
-String _signQrPayload(
-  String userId,
-  String hostelId,
-  String counterId,
-  int slot,
-) {
-  final msg = utf8.encode('$userId|$hostelId|$counterId|$slot');
-  if (kQrHmacSecret.isEmpty) {
-    throw StateError('Missing QR_HMAC_SECRET build setting');
-  }
-  final hmac = Hmac(sha256, utf8.encode(kQrHmacSecret));
-  return hmac.convert(msg).toString().substring(0, 16);
 }
 
 const AndroidNotificationChannel kNoticesChannel = AndroidNotificationChannel(
@@ -144,17 +128,8 @@ Future<void> main() async {
   appThemeMode.addListener(
     () => unawaited(prefs.setString('themeMode', appThemeMode.value.name)),
   );
-  final savedNetId = prefs.getString('session_net_id');
-  final savedRole = prefs.getString('session_role');
-  final savedHostel = prefs.getString('session_hostel_id') ?? kDefaultHostel;
-  if (savedNetId != null) _snapshots.begin(prefs, savedNetId, savedHostel);
-  runApp(
-    HostelApp(
-      initialNetId: savedNetId,
-      initialRole: savedRole,
-      initialHostelId: savedHostel,
-    ),
-  );
+  // An old role in preferences cannot restore an authenticated session.
+  runApp(const HostelApp());
 }
 
 Widget _portalForRole(String role, String netId, String hostelId) {
@@ -384,8 +359,14 @@ Future<Map<String, dynamic>> _request(
 }) async {
   try {
     final uri = Uri.parse(url);
+    if (uri.scheme != 'https') return {'_status': 0};
     final req = await _sharedHttpClient.openUrl(method, uri);
     started(req);
+    if (_sessionToken != null && uri.scheme == 'https' &&
+        uri.origin == Uri.parse(kApiBase).origin) {
+      req.followRedirects = false;
+      req.headers.set('Authorization', 'Bearer $_sessionToken');
+    }
     if (etag != null) req.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
     req.headers.set('Accept', 'application/json');
     if (body != null) {
@@ -442,6 +423,10 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
 
+    if (!kApiBase.startsWith('https://') || !kCdnBase.startsWith('https://')) {
+      setState(() { _loading = false; _error = 'Staging endpoints are not configured'; });
+      return;
+    }
     final res = await _httpJson(
       '$kApiBase/auth/login',
       method: 'POST',
@@ -458,6 +443,11 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    _sessionToken = res['session'] as String?;
+    if (_sessionToken == null) {
+      setState(() => _error = 'Session unavailable. Check server configuration.');
+      return;
+    }
     final role = (res['role'] ?? 'student').toString();
     final hostelId = (res['hostel_id'] ?? kDefaultHostel).toString();
     final userNetId = (res['net_id'] ?? netId).toString();
@@ -596,6 +586,7 @@ class _LoginScreenState extends State<LoginScreen> {
 Future<void> _logout(BuildContext context) async {
   final prefs = await SharedPreferences.getInstance();
   _snapshots.reset();
+  _sessionToken = null;
   await prefs.remove('session_net_id');
   await prefs.remove('session_role');
   await prefs.remove('session_hostel_id');
@@ -751,9 +742,9 @@ class _StudentPortalState extends State<StudentPortal>
         });
       }
     });
-    repeat(12, _readCounter);
-    repeat(45, _readMenu);
-    repeat(60, _readNotices);
+    repeat(60, _readCounter);
+    repeat(900, _readMenu);
+    repeat(300, _readNotices);
     _refresh();
     _setupFcm();
   }
@@ -2625,11 +2616,11 @@ class _StudentTokenPageState extends State<StudentTokenPage>
     } else {
       _refreshStatus();
     }
-    repeat(5, _refreshStatus);
-    repeat(10, () {
-      if (_qrData != null || _scanFailed) _checkScan();
+    repeat(30, _refreshStatus);
+    repeat(20, () {
+      if (!_hidden && (_qrData != null || _scanFailed)) _checkScan();
     });
-    _setupScanListener();
+    if (_combined) _setupScanListener();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_isVerified) {
         setState(() {});
@@ -2639,17 +2630,27 @@ class _StudentTokenPageState extends State<StudentTokenPage>
     });
   }
 
+  String? _lastScanEvent;
+  StreamSubscription<String>? _deviceRefresh;
+  Future<void> _registerDevice(String token) async {
+    await _httpJson('$kApiBase/student/device', method:'POST', body:{'token':token});
+  }
+
   Future<void> _setupScanListener() async {
     try {
       _scanFcmSub = FirebaseMessaging.onMessage.listen((msg) {
         final event = msg.data['event'].toString();
         // The student portal publishes counter events to the shared store.
         // Legacy pushes contain no session ID. Confirm against this counter.
-        if (event.startsWith('user_scanned:')) pushed(_checkScan);
+        if (!event.startsWith('user_scanned:')) return;
+        final id = msg.data['event_id']?.toString();
+        if (id != null && id == _lastScanEvent) return;
+        _lastScanEvent = id;
+        pushed(_checkScan);
       });
-      await FirebaseMessaging.instance.subscribeToTopic(
-        'hostel_user_${widget.netId}',
-      );
+      final messaging = FirebaseMessaging.instance;
+      _deviceRefresh = messaging.onRegistered.listen(_registerDevice);
+      await messaging.register();
     } catch (_) {
       // Foreground checks also work without messaging.
     }
@@ -2658,6 +2659,7 @@ class _StudentTokenPageState extends State<StudentTokenPage>
   @override
   void dispose() {
     _lifecycle.dispose();
+    _deviceRefresh?.cancel();
     _scanFcmSub?.cancel();
     _clock?.cancel();
     super.dispose();
@@ -2791,7 +2793,7 @@ class _StudentTokenPageState extends State<StudentTokenPage>
   }
 
   Future<void> _generate() async {
-    if (!_isOpen || _verifying || _qrData != null || _isVerified) return;
+    if (!_isOpen || _issuing || _verifying || _qrData != null || _isVerified) return;
     final session = _session;
     setState(() {
       _generating = true;
@@ -2800,7 +2802,11 @@ class _StudentTokenPageState extends State<StudentTokenPage>
     try {
       await _refreshStatus();
       if (!mounted || session != _session || !_isOpen || _isVerified) return;
-      await _checkScan(generate: true);
+      if (widget.readScan == null) {
+        await _updateSlot();
+      } else {
+        await _checkScan(generate: true);
+      }
     } finally {
       if (mounted && session == _session) setState(() => _generating = false);
     }
@@ -2848,34 +2854,48 @@ class _StudentTokenPageState extends State<StudentTokenPage>
     if (scan['scanned'] == true) {
       setState(() => _verified(scan));
     } else if (generate && _generating && !_isVerified) {
-      _updateSlot();
+      await _updateSlot();
     }
   }
 
   bool get _isOpen =>
       (_status?['status'] ?? '').toString().toLowerCase() == 'open';
 
-  void _updateSlot() {
+  int _renewAt = 0;
+  bool _issuing = false;
+  Future<void> _updateSlot() async {
+    if (_issuing || _hidden || _isVerified || !_isOpen) return;
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final slot = nowSec ~/ 30;
-    final left = 30 - (nowSec % 30);
-    if (_slot == slot && _qrData != null) {
+    final left = _renewAt - nowSec;
+    if (left > 0 && _qrData != null) {
       if (_secondsLeft != left) setState(() => _secondsLeft = left);
       return;
     }
-    _slot = slot;
-    final counterId = (_status?['counter_id'] ?? '').toString();
-    final sig = _signQrPayload(widget.netId, widget.hostelId, counterId, slot);
+    final generation = _session;
+    _issuing = true;
+    setState(() => _qrData = null);
+    final reply = widget.readScan != null
+        ? <String,dynamic>{'_status':200,'slot':nowSec,'sig':'DEMO-INVALID'}
+        : await _httpJson('$kApiBase/student/issue',method:'POST',body:{'counter_id':_cid});
+    _issuing = false;
+    if (!mounted || generation != _session || _isVerified || _hidden || !_isOpen) return;
+    if (reply['_status'] == 409) {
+      await _checkScan();
+      return;
+    }
+    if (reply['_status'] != 200 || reply['slot'] is! int || reply['sig'] is! String) {
+      setState(() => _scanFailed = true);
+      return;
+    }
+    _slot = reply['slot'] as int;
+    _renewAt = nowSec + 25 + math.Random().nextInt(4);
     final payload = jsonEncode({
-      'user_id': widget.netId,
-      'hostel_id': widget.hostelId,
-      'counter_id': counterId,
-      'slot': slot,
-      'sig': sig,
+      'user_id': widget.netId, 'hostel_id': widget.hostelId,
+      'counter_id': _cid, 'slot': _slot, 'sig': reply['sig'],
     });
     setState(() {
       _qrData = payload;
-      _secondsLeft = left;
+      _secondsLeft = _renewAt - nowSec;
     });
   }
 
@@ -3761,7 +3781,7 @@ class _CounterPortalState extends State<CounterPortal>
     _mealType = widget.netId.toLowerCase() == 'nonveg' ? 'nonveg' : 'veg';
     watch(_snapshots.counter, _applyCounter);
     _loadActiveCounter();
-    repeat(5, _loadActiveCounter);
+    repeat(20, _loadActiveCounter);
     _listenCounterUpdates();
   }
 
@@ -3929,23 +3949,12 @@ class _CounterPortalState extends State<CounterPortal>
         return;
       }
       {
-        final currentSlot = DateTime.now().millisecondsSinceEpoch ~/ 30000;
-        if ((currentSlot - slotVal).abs() > 1) {
-          _showResult(
-            'RED',
-            'QR EXPIRED',
-            uid,
-            'Old screenshot — ask student for live QR',
-          );
-          return;
-        }
-        final expected = _signQrPayload(uid, hid, cid, slotVal);
-        if (sig.isEmpty || sig != expected) {
+        if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(sig)) {
           _showResult(
             'RED',
             'INVALID QR',
             uid,
-            'Forged or tampered QR signature',
+            'Malformed QR signature',
           );
           return;
         }
@@ -4379,7 +4388,7 @@ class _MessAdminPortalState extends State<MessAdminPortal>
     _listen();
     watch(_snapshots.counter, _applyStatus);
     _loadStatus();
-    repeat(6, _loadStatus);
+    repeat(30, _loadStatus);
   }
 
   Future<void> _loadStatus() async {
@@ -5744,7 +5753,7 @@ class _MessCounterServicePageState extends State<MessCounterServicePage>
     super.initState();
     watch(_snapshots.counter, _applyStatus);
     _loadStatus();
-    repeat(6, _loadStatus);
+    repeat(30, _loadStatus);
   }
 
   @override

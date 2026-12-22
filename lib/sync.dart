@@ -329,9 +329,12 @@ mixin ForegroundSync<T extends StatefulWidget> on State<T> {
   }
 
   void pushed(void Function() task) {
+    if (_rechecks.containsKey(task)) return;
     task();
-    _rechecks.remove(task)?.cancel();
-    _rechecks[task] = Timer(const Duration(seconds: 3), task);
+    _rechecks[task] = Timer(Duration(milliseconds: 3000 + Random().nextInt(1500)), () {
+      _rechecks.remove(task);
+      if (mounted) task();
+    });
   }
 
   void _stopChecks() {

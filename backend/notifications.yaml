@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: H360 isolated staging notification pipeline
+Parameters:
+  TestScanStream:
+    Type: String
+    Description: NEW_IMAGE stream ARN for the isolated staging scans table
+    AllowedPattern: 'arn:aws:dynamodb:[a-z0-9-]+:[0-9]+:table/h360-stage-[A-Za-z0-9_-]+/stream/.*'
+  TestFirebaseSecret:
+    Type: String
+    AllowedPattern: 'arn:aws:secretsmanager:[a-z0-9-]+:[0-9]+:secret:h360-stage-.*'
+Resources:
+  Devices:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+  DeliveryFailures:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+  Notify:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: notifications/
+      Runtime: python3.12
+      Handler: worker.handler
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          DEVICES_TABLE: !Ref Devices
+          FIREBASE_SECRET_ARN: !Ref TestFirebaseSecret
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:DeleteItem]
+              Resource: !GetAtt Devices.Arn
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref TestFirebaseSecret
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt DeliveryFailures.Arn
+            - Effect: Allow
+              Action: [dynamodb:DescribeStream, dynamodb:GetRecords, dynamodb:GetShardIterator, dynamodb:ListStreams]
+              Resource: !Ref TestScanStream
+      Events:
+        Scan:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref TestScanStream
+            StartingPosition: LATEST
+            BatchSize: 5
+            MaximumRetryAttempts: 3
+            MaximumRecordAgeInSeconds: 120
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt DeliveryFailures.Arn
+  FailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Check failed staging scan notifications
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt DeliveryFailures.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+Outputs:
+  DevicesTable:
+    Value: !Ref Devices
