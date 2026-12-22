@@ -1,0 +1,329 @@
+{
+  "hostel_id": "SRM_IST_MAIN",
+  "weekly": {
+    "monday": {
+      "breakfast": [
+        "Sweet Bread",
+        "Butter",
+        "Jam",
+        "Idly",
+        "Sambar",
+        "Spl Chutney",
+        "Poori",
+        "Aloo Dal Masala",
+        "Tea / Coffee / Milk",
+        "Boiled Egg",
+        "Banana"
+      ],
+      "lunch": [
+        "Chappathi",
+        "Chapp Kasa",
+        "Jeera Pulao",
+        "Steamed Rice",
+        "Masala Sambar",
+        "Bagari Dal",
+        "Mix Veg Usili",
+        "Lemon Rasam",
+        "Pickle",
+        "Butter Milk",
+        "Fryums"
+      ],
+      "snacks": [
+        "Pav Bajji",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Punjabi Paratha",
+        "Rajma Makkan Wala",
+        "Dosa",
+        "Idly Podi",
+        "Oil",
+        "Special Chutney",
+        "Steamed Rice",
+        "Vegetable Dal",
+        "Rasam",
+        "Pickle",
+        "Fryums",
+        "Veg Salad",
+        "Mutton Gravy**"
+      ]
+    },
+    "tuesday": {
+      "breakfast": [
+        "Bread",
+        "Butter",
+        "Jam",
+        "Ghee Pongal",
+        "Vada",
+        "Veg Kosthu",
+        "Coconut Chutney",
+        "Poha",
+        "Mint Chutney",
+        "Tea / Coffee / Milk",
+        "Masala Omlet"
+      ],
+      "lunch": [
+        "Sweet",
+        "Poori",
+        "Mattar Ghughni",
+        "Variety Rice",
+        "Steamed Rice",
+        "Sambar",
+        "Dal Lasooni",
+        "Tomato Rasam",
+        "Gobi-65 / Bhindi Jaipuri",
+        "Fryums",
+        "Butter Milk",
+        "Pickle"
+      ],
+      "snacks": [
+        "Boiled Peanut / Black Chana Sundal",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Chappathi",
+        "Mix Veg Khurma",
+        "Fried Rice / Noodles",
+        "Manchurian Dry / Crispy Vegetable",
+        "Steamed Rice",
+        "Rasam",
+        "Dal Fry",
+        "Pickle",
+        "Fryums",
+        "Veg Salad",
+        "Milk",
+        "Spl Fruits",
+        "**Chicken Gravy**"
+      ]
+    },
+    "wednesday": {
+      "breakfast": [
+        "Bread",
+        "Butter",
+        "Jam",
+        "Dosa",
+        "Idly Podi",
+        "Oil",
+        "Arachuvitta Sambar",
+        "Chutney",
+        "Chappathi",
+        "Aloo Rajma Masala",
+        "Tea / Coffee / Milk",
+        "Banana"
+      ],
+      "lunch": [
+        "Butter Roti",
+        "Aloo Palak",
+        "Peas Pulao",
+        "Dal Makhni",
+        "Kadai Vegetable",
+        "Steamed Rice",
+        "Drumstick Brinjal Sambar",
+        "Garlic Rasam",
+        "Pickle",
+        "Fryums",
+        "Butter Milk"
+      ],
+      "snacks": [
+        "Veg Puff / Sweet Bun",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Chappathi",
+        "Steamed Rice",
+        "Dal Tadka",
+        "Chicken Masala (Non-Veg) / Paneer Butter Masala",
+        "Rasam",
+        "Pickle",
+        "Fryums",
+        "Veg Salad",
+        "Milk",
+        "**Chicken Gravy**"
+      ]
+    },
+    "thursday": {
+      "breakfast": [
+        "Bread",
+        "Butter",
+        "Jam",
+        "Chappathi",
+        "Aloo Masala Maker Kasa",
+        "Veg Semiya Kichadi",
+        "Coconut Chutney",
+        "Boiled Egg",
+        "Tea / Coffee / Milk"
+      ],
+      "lunch": [
+        "Luchi",
+        "Kashmiri Dum Aloo",
+        "Onion Pulao",
+        "Steamed Rice",
+        "Mysore Dal Fry",
+        "Kadi Pakoda",
+        "Paper Rasam",
+        "Poriyal",
+        "Pickle",
+        "Fryums",
+        "Butter Milk"
+      ],
+      "snacks": [
+        "Pani Poori (or) Chunda Nasta",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Ghee Pulao / Kaju Pulao (Basmati Rice)",
+        "Chappathi",
+        "Mutter Paneer",
+        "Steamed Rice",
+        "Dal Tadka",
+        "Rasam",
+        "Aloo Peanut Masala",
+        "Pickle",
+        "Veg Salad",
+        "Milk",
+        "Ice-Cream",
+        "**Mutton Gravy**"
+      ]
+    },
+    "friday": {
+      "breakfast": [
+        "Bread",
+        "Butter",
+        "Jam",
+        "Podi Dosa",
+        "Idly Podi",
+        "Oil",
+        "Idly Chutney Sambar",
+        "Chappathi",
+        "Muttar Masala",
+        "Tea / Coffee / Milk",
+        "Boiled Egg",
+        "Banana"
+      ],
+      "lunch": [
+        "Dry Jamun / Bread Halwa",
+        "Veg Briyani",
+        "Mix Raitha",
+        "Bisibelabath",
+        "Curd Rice",
+        "Steamed Rice",
+        "Tomato Rasam",
+        "Aloo Gobi Adaraki",
+        "Moongdal Tadka",
+        "Pickle",
+        "Fryums"
+      ],
+      "snacks": [
+        "Bonda / Vada",
+        "Chutney",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Chole Bhature",
+        "Steamed Rice",
+        "Tomato Dal",
+        "Samba Rava Upma",
+        "Coconut Chutney",
+        "Rasam",
+        "Cabbage Poriyal",
+        "Pickle",
+        "Fryums",
+        "**Chicken Gravy**"
+      ]
+    },
+    "saturday": {
+      "breakfast": [
+        "Bread",
+        "Butter",
+        "Jam",
+        "Chappathi",
+        "Veg Khurma",
+        "Idiyappam",
+        "Lemon or Kusakau",
+        "Coconut Chutney",
+        "Tea / Coffee / Milk"
+      ],
+      "lunch": [
+        "Poori",
+        "Dal Aloo Masala",
+        "Veg Pulao",
+        "Steamed Rice",
+        "Punjabi Dal Tadka",
+        "Bhindi Do Pyaza",
+        "Keera Kuzhambu",
+        "Kootu",
+        "Jeera Rasam",
+        "Pickle",
+        "Special Fryums",
+        "Butter Milk"
+      ],
+      "snacks": [
+        "Cake (or) Brownie",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Sweet",
+        "Malabar Paratha",
+        "Meat Maker Curry",
+        "Mix Vegetables Sabji",
+        "Steamed Rice",
+        "Dal Makhni",
+        "Idly",
+        "Idly Podi",
+        "Oil",
+        "Chutney",
+        "Tomato Sambar",
+        "Rasam",
+        "Pickle",
+        "Fryums",
+        "Veg Salad",
+        "Milk",
+        "**Fish Gravy**"
+      ]
+    },
+    "sunday": {
+      "breakfast": [
+        "Bread",
+        "Butter",
+        "Jam",
+        "Chole Poori",
+        "Veg Upma",
+        "Coconut Chutney",
+        "Tea / Coffee / Milk"
+      ],
+      "lunch": [
+        "Chappathi",
+        "Chicken (Pepper / Kadai)",
+        "Panner Butter Masala (or) Kadai Panner",
+        "Dal Dhaaka",
+        "Mix Pruni Pulao",
+        "Steamed Rice",
+        "Garlic Rasam",
+        "Poriyal",
+        "Pickle",
+        "Fryums",
+        "Butter Milk"
+      ],
+      "snacks": [
+        "Corn / Bajji",
+        "Dal Chutney",
+        "Tea / Coffee"
+      ],
+      "dinner": [
+        "Variety Stuffing Paratha",
+        "Curd",
+        "Steamed Rice",
+        "Hare Moong Dal Tadka",
+        "Kothamba Sambar",
+        "Poriyal",
+        "Rasam",
+        "Pickle",
+        "Fryums",
+        "Veg Salad",
+        "Milk",
+        "Ice-Cream",
+        "**Chicken Gravy**"
+      ]
+    }
+  }
+}
