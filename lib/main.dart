@@ -82,7 +82,7 @@ final FlutterLocalNotificationsPlugin _localNotifications =
 void Function(String event)? _onNotificationTap;
 
 Future<void> _initLocalNotifications() async {
-  const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+  const androidInit = AndroidInitializationSettings('ic_notification');
   await _localNotifications.initialize(
     settings: const InitializationSettings(android: androidInit),
     onDidReceiveNotificationResponse: (resp) {
