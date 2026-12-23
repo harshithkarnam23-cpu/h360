@@ -50,8 +50,9 @@ class _PreviewState extends State<Preview> {
               },
             ),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
             children: [
               FilledButton(
                 onPressed: scanned

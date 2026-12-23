@@ -116,20 +116,37 @@ Future<void> main() async {
       ),
     );
   };
-  await Firebase.initializeApp();
-  await _initLocalNotifications();
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-  final prefs = await SharedPreferences.getInstance();
-  appThemeMode.value = switch (prefs.getString('themeMode')) {
-    'dark' => ThemeMode.dark,
-    'light' => ThemeMode.light,
-    _ => ThemeMode.system,
-  };
-  appThemeMode.addListener(
-    () => unawaited(prefs.setString('themeMode', appThemeMode.value.name)),
-  );
-  // An old role in preferences cannot restore an authenticated session.
+  // Never block the first frame on messaging or local storage.
   runApp(const HostelApp());
+  unawaited(_startNotifications());
+  try {
+    final prefs = await SharedPreferences.getInstance()
+        .timeout(const Duration(seconds: 5));
+    appThemeMode.value = switch (prefs.getString('themeMode')) {
+      'dark' => ThemeMode.dark,
+      'light' => ThemeMode.light,
+      _ => ThemeMode.system,
+    };
+    appThemeMode.addListener(
+      () => unawaited(prefs.setString('themeMode', appThemeMode.value.name)),
+    );
+  } catch (error) {
+    debugPrint('Preferences unavailable: ${error.runtimeType}');
+  }
+}
+
+Future<void> _startNotifications() async {
+  try {
+    await Firebase.initializeApp().timeout(const Duration(seconds: 8));
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  } catch (error) {
+    debugPrint('Messaging unavailable: ${error.runtimeType}');
+  }
+  try {
+    await _initLocalNotifications().timeout(const Duration(seconds: 8));
+  } catch (error) {
+    debugPrint('Local notices unavailable: ${error.runtimeType}');
+  }
 }
 
 Widget _portalForRole(String role, String netId, String hostelId) {
@@ -3740,6 +3757,29 @@ class _CheckStrokePainter extends CustomPainter {
 // ---------------------------------------------------------------------------
 // 2. Counter Portal (scan student ID)
 // ---------------------------------------------------------------------------
+({bool accepted, String color, String status, String message})
+scannerDecision(Json response) {
+  final status = response['status']?.toString() ?? 'INVALID';
+  final color = response['color']?.toString().toUpperCase();
+  final message = (response['message'] ?? response['error'] ?? '').toString();
+  // Older servers also returned VERIFIED on retries, without a new scan timestamp.
+  if (status == 'ALREADY_SCANNED' || response.containsKey('elapsed_seconds')) {
+    return (accepted: false, color: 'RED', status: 'ALREADY_SCANNED',
+      message: status == 'ALREADY_SCANNED' ? message : 'Meal already recorded');
+  }
+  final timestamp = response['scanned_at'];
+  if (response['_status'] == 200 && status == 'VERIFIED' &&
+      timestamp is String && DateTime.tryParse(timestamp) != null &&
+      (color == 'GREEN' || color == 'ORANGE')) {
+    return (accepted: true, color: color!, status: status, message: message);
+  }
+  if (status == 'VERIFIED' || response['_status'] == 0) {
+    return (accepted: false, color: 'UNKNOWN', status: 'Scan unconfirmed',
+      message: 'Check the scan record before serving');
+  }
+  return (accepted: false, color: 'RED', status: status, message: message);
+}
+
 class CounterPortal extends StatefulWidget {
   const CounterPortal({super.key, required this.netId, required this.hostelId});
   final String netId;
@@ -3902,15 +3942,12 @@ class _CounterPortalState extends State<CounterPortal>
     }
     if (raw == null) return;
 
-    // Keep tick alive while camera stays pointed at the same verified QR
-    if (_showCamTick && raw == _lastRaw) {
+    // Repeated camera frames must not prolong the success indicator.
+    if (_showCamTick && raw == _lastRaw) return;
+    if (_showCamTick) {
       _tickHideTimer?.cancel();
-      _tickHideTimer = Timer(const Duration(milliseconds: 650), () {
-        if (mounted) setState(() => _showCamTick = false);
-      });
-      return;
+      setState(() => _showCamTick = false);
     }
-    if (_showCamTick) setState(() => _showCamTick = false);
     // 2.2s cooldown for the exact same QR so the camera stays open without spamming
     final now = DateTime.now();
     if (raw == _lastRaw && now.difference(_lastScanAt).inMilliseconds < 2200) {
@@ -3985,10 +4022,11 @@ class _CounterPortalState extends State<CounterPortal>
         return;
       }
       if (res['status'] == 'CLOSED') pushed(_loadActiveCounter);
-      final color = (res['color'] ?? 'RED').toString().toUpperCase();
-      final status = (res['status'] ?? 'INVALID').toString();
-      final message = (res['message'] ?? res['error'] ?? '').toString();
-      if (color == 'GREEN' || color == 'ORANGE') {
+      final result = scannerDecision(res);
+      final color = result.color;
+      final status = result.status;
+      final message = result.message;
+      if (result.accepted) {
         _tickHideTimer?.cancel();
         setState(() => _showCamTick = true);
         _tickHideTimer = Timer(const Duration(milliseconds: 650), () {

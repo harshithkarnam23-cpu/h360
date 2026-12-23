@@ -951,6 +951,36 @@ async fn handle_counter_start(state: &AppState, req: Request) -> Result<Response
     )
 }
 
+// Only the transaction winner can authorize a meal. A receipt is display-only.
+fn duplicate_scan(meal: &str, elapsed: i64) -> Result<Response<Body>, Error> {
+    json_response(
+        409,
+        serde_json::json!({
+            "color": "RED",
+            "status": "ALREADY_SCANNED",
+            "meal_type": meal,
+            "message": format!("ALREADY SCANNED — {} · {}m {}s ago", meal.to_uppercase(), elapsed / 60, elapsed % 60),
+            "elapsed_seconds": elapsed
+        }),
+    )
+}
+
+#[test]
+fn duplicate_is_never_a_second_authorization() {
+    for meal in ["veg", "nonveg"] {
+        for age in [0, 1, 30, 60, 120, 121, 3600] {
+            let reply = duplicate_scan(meal, age).unwrap();
+            assert_eq!(reply.status().as_u16(), 409);
+            let data: serde_json::Value = serde_json::from_slice(reply.body().as_ref()).unwrap();
+            assert_eq!(data["color"], "RED");
+            assert_eq!(data["status"], "ALREADY_SCANNED");
+            assert_eq!(data["elapsed_seconds"], age);
+            assert_eq!(data["meal_type"], meal);
+            assert!(data.get("scanned_at").is_none());
+        }
+    }
+}
+
 async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<Body>, Error> {
     let payload: CounterScanRequest = match req.body() {
         Body::Text(t) => serde_json::from_str(t)
@@ -1050,38 +1080,7 @@ async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0);
             let prev_meal = attr_str(prev, "meal_type");
-            let elapsed = (now_ts - prev_ts).max(0);
-            let mins = elapsed / 60;
-            let secs = elapsed % 60;
-
-            if elapsed <= 120 {
-                let color = if prev_meal == "veg" {
-                    "GREEN"
-                } else {
-                    "ORANGE"
-                };
-                return json_response(
-                    200,
-                    serde_json::json!({
-                        "color": color,
-                        "status": "VERIFIED",
-                        "meal_type": prev_meal,
-                        "message": format!("{} — Verified · {}m {}s ago", prev_meal.to_uppercase(), mins, secs),
-                        "elapsed_seconds": elapsed
-                    }),
-                );
-            }
-
-            return json_response(
-                200,
-                serde_json::json!({
-                    "color": "MAYA_BLUE",
-                    "status": "ALREADY_SCANNED",
-                    "meal_type": prev_meal,
-                    "message": format!("ALREADY SCANNED — {} · {}m {}s ago", prev_meal.to_uppercase(), mins, secs),
-                    "elapsed_seconds": elapsed
-                }),
-            );
+            return duplicate_scan(&prev_meal, now_ts.saturating_sub(prev_ts).max(0));
         }
 
         return json_response(

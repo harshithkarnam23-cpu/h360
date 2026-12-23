@@ -1,24 +1,36 @@
-# hostel_finalized
+# H360 | Integrated source
 
-A new Flutter project.
+Use the **finalized** branch for continued development. It combines the Flutter app, Rust Lambda API, notification worker, Android startup fix and duplicate meal protection. It is a staging candidate. Keep the current deployment separate until the paired client and API pass staging validation.
 
-## Getting Started
+## What changed
 
-This project is a starting point for a Flutter application.
+- The login page can render before notifications or preferences finish loading. Android preserves the notification icon during resource shrinking.
+- Only a newly recorded scan displays a success tick. Two scanners using the same counter and student ID can record one meal. Subsequent attempts return HTTP 409 and ALREADY_SCANNED. The student's two-minute receipt is display-only.
+- The API issues signed, short-lived tokens. Foreground polling runs less often. A separate worker sends private scan refresh hints after the database write.
+- Account migration and production eligibility checks are pending. The existing login compares a stored password directly. Use synthetic accounts only. A single counter ID defines the current deduplication scope.
 
-A few resources to get you started if this is your first Flutter project:
+## Local checks
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+From the repository root with Flutter, Rust, Python 3 and Node.js 18+ installed, run the following commands. The final check uses a temporary copy and a loopback DynamoDB simulator on port 18765. Run Cargo tests first to populate the dependency cache.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```sh
+flutter pub get
+dart analyze lib test
+flutter test --concurrency=1
+(cd backend && cargo test --locked)
+(cd backend/notifications && python3 -m unittest)
+bash backend/qa/run.sh
+```
 
-## H360 staging branch
+The deployed workbook check requires a two-student QA_REPORT workbook. The synthetic suite separately checks 18,000 report rows, synchronization and 18,000 distinct scan requests at up to 100 concurrent operations. These are local tests. They cannot establish AWS capacity or end-to-end delivery latency.
 
-This is a breaking, paired client/server experiment. Do not deploy against the current app, production student credentials or live infrastructure. Student authentication migration is pending. The existing login still compares a stored password directly. Use synthetic staging records only.
+## Android staging build
+
+Use a separate Firebase configuration at `android/app/google-services.json`. Keep it out of Git. Set H360_API and H360_CDN to the paired staging HTTPS origins without trailing slashes. Do not place signing secrets in the app. The current release build uses a development signing key.
+
+```sh
+flutter build apk --release --dart-define=H360_API="$H360_API" --dart-define=H360_CDN="$H360_CDN"
+```
 
 ### Offline preview
 
