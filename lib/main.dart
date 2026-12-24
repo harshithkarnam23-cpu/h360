@@ -2595,9 +2595,20 @@ class _StudentTokenPageState extends State<StudentTokenPage>
   bool _resolving = false;
   bool _restored = false;
   bool get _combined => widget.readStatus == null;
+  static const _screenSecurity = MethodChannel('hostel/screen_security');
+
+  static Future<void> _setScreenSecure(bool secure) async {
+    try {
+      await _screenSecurity.invokeMethod<void>('setSecure', {'secure': secure});
+    } catch (_) {
+      // Ignore on unsupported platforms (e.g., web, tests).
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _setScreenSecure(true);
     _lifecycle = AppLifecycleListener(
       onHide: () {
         _hidden = true;
@@ -2657,6 +2668,7 @@ class _StudentTokenPageState extends State<StudentTokenPage>
 
   @override
   void dispose() {
+    _setScreenSecure(false);
     _lifecycle.dispose();
     _scanFcmSub?.cancel();
     _clock?.cancel();
