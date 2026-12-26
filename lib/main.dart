@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
-import 'package:crypto/crypto.dart';
 import 'package:excel/excel.dart' as xl;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -51,22 +50,6 @@ bool _isDarkTheme(BuildContext context) {
   return mode == ThemeMode.dark;
 }
 
-const String kQrHmacSecret = String.fromEnvironment('QR_HMAC_SECRET');
-
-String _signQrPayload(
-  String userId,
-  String hostelId,
-  String counterId,
-  int slot,
-) {
-  final msg = utf8.encode('$userId|$hostelId|$counterId|$slot');
-  if (kQrHmacSecret.isEmpty) {
-    throw StateError('Missing QR_HMAC_SECRET build setting');
-  }
-  final hmac = Hmac(sha256, utf8.encode(kQrHmacSecret));
-  return hmac.convert(msg).toString().substring(0, 16);
-}
-
 const AndroidNotificationChannel kNoticesChannel = AndroidNotificationChannel(
   'hostel_notices_channel',
   'Hostel Notices',
@@ -82,7 +65,7 @@ final FlutterLocalNotificationsPlugin _localNotifications =
 void Function(String event)? _onNotificationTap;
 
 Future<void> _initLocalNotifications() async {
-  const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+  const androidInit = AndroidInitializationSettings('ic_notification');
   await _localNotifications.initialize(
     settings: const InitializationSettings(android: androidInit),
     onDidReceiveNotificationResponse: (resp) {
@@ -381,6 +364,7 @@ Future<Map<String, dynamic>> _request(
   Map<String, dynamic>? body,
   String? etag,
   required void Function(HttpClientRequest) started,
+  int attempt = 0,
 }) async {
   try {
     final uri = Uri.parse(url);
@@ -403,8 +387,43 @@ Future<Map<String, dynamic>> _request(
       };
     }
     return {'_status': resp.statusCode, 'data': decoded};
-  } catch (e) {
-    return {'_status': 0, 'error': e.toString()};
+  } on SocketException {
+    if (attempt == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      return _request(
+        url,
+        method: method,
+        body: body,
+        etag: etag,
+        started: started,
+        attempt: 1,
+      );
+    }
+    return {
+      '_status': 0,
+      'error': 'Network connection failed. Check your internet and try again.',
+    };
+  } on HttpException {
+    if (attempt == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      return _request(
+        url,
+        method: method,
+        body: body,
+        etag: etag,
+        started: started,
+        attempt: 1,
+      );
+    }
+    return {
+      '_status': 0,
+      'error': 'Connection was interrupted. Please try again.',
+    };
+  } catch (_) {
+    return {
+      '_status': 0,
+      'error': 'Unable to connect. Please try again.',
+    };
   }
 }
 
@@ -452,8 +471,11 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _loading = false);
 
     if (res['_status'] != 200 || res['ok'] != true) {
+      final status = res['_status'] as int? ?? 0;
       setState(
-        () => _error = res['error']?.toString() ?? 'Invalid NetID or password',
+        () => _error = (status == 0 || status >= 500)
+            ? 'Please try logging in again.'
+            : (res['error']?.toString() ?? 'Invalid NetID or password'),
       );
       return;
     }
@@ -2555,6 +2577,7 @@ class StudentTokenPage extends StatefulWidget {
     this.readToken,
     this.store,
     this.readScan,
+    this.signToken,
   });
 
   final String netId;
@@ -2563,6 +2586,7 @@ class StudentTokenPage extends StatefulWidget {
   final Future<Json> Function()? readToken;
   final SnapshotStore? store;
   final Future<Json> Function(String)? readScan;
+  final Future<Json> Function(String)? signToken;
 
   @override
   State<StudentTokenPage> createState() => _StudentTokenPageState();
@@ -2574,6 +2598,9 @@ class _StudentTokenPageState extends State<StudentTokenPage>
   String? _qrData;
   int? _slot;
   int _secondsLeft = 30;
+  final Map<int, String> _signedSlots = {};
+  int _clockOffsetSec = 0;
+  bool _fetchingSlots = false;
   bool _isVerified = false;
   String _verifiedMeal = '';
   int _scannedEpoch = 0;
@@ -2595,9 +2622,20 @@ class _StudentTokenPageState extends State<StudentTokenPage>
   bool _resolving = false;
   bool _restored = false;
   bool get _combined => widget.readStatus == null;
+  static const _screenSecurity = MethodChannel('hostel/screen_security');
+
+  static Future<void> _setScreenSecure(bool secure) async {
+    try {
+      await _screenSecurity.invokeMethod<void>('setSecure', {'secure': secure});
+    } catch (_) {
+      // Ignore on unsupported platforms (e.g., web, tests).
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _setScreenSecure(true);
     _lifecycle = AppLifecycleListener(
       onHide: () {
         _hidden = true;
@@ -2657,6 +2695,7 @@ class _StudentTokenPageState extends State<StudentTokenPage>
 
   @override
   void dispose() {
+    _setScreenSecure(false);
     _lifecycle.dispose();
     _scanFcmSub?.cancel();
     _clock?.cancel();
@@ -2736,6 +2775,7 @@ class _StudentTokenPageState extends State<StudentTokenPage>
         scan['scanned_epoch'] as int? ??
         DateTime.now().millisecondsSinceEpoch ~/ 1000;
     _qrData = null;
+    _signedSlots.clear();
     if (_combined) {
       _store.receipt = (
         user: widget.netId,
@@ -2779,6 +2819,7 @@ class _StudentTokenPageState extends State<StudentTokenPage>
       if (decision?["scanned"] != true) _restored = false;
       _slot = null;
       _qrData = null;
+      _signedSlots.clear();
       if (_isOpen && decision != null) {
         if (decision['scanned'] == true) {
           _verified(decision);
@@ -2848,7 +2889,71 @@ class _StudentTokenPageState extends State<StudentTokenPage>
     if (scan['scanned'] == true) {
       setState(() => _verified(scan));
     } else if (generate && _generating && !_isVerified) {
+      final ok = await _fetchSignedSlots(id);
+      if (!mounted || request != _scanNumber || !_isOpen || _cid != id) return;
+      if (!ok) {
+        setState(() {
+          _scanFailed = true;
+          _qrData = null;
+          _slot = null;
+          _signedSlots.clear();
+        });
+        return;
+      }
       _updateSlot();
+    }
+  }
+
+  int _nowServerSec() =>
+      (DateTime.now().millisecondsSinceEpoch ~/ 1000) + _clockOffsetSec;
+
+  Future<bool> _fetchSignedSlots(String counterId) async {
+    if (counterId.isEmpty || _fetchingSlots) return _signedSlots.isNotEmpty;
+    _fetchingSlots = true;
+    final session = _session;
+    try {
+      final res =
+          await (widget.signToken?.call(counterId) ??
+              _httpJson(
+                '$kApiBase/student/token-activate',
+                method: 'POST',
+                body: {
+                  'user_id': widget.netId,
+                  'hostel_id': widget.hostelId,
+                  'counter_id': counterId,
+                },
+              ));
+      if (!mounted || session != _session || !_isOpen || _cid != counterId) {
+        return false;
+      }
+      if (res['_status'] == 403 && res['counter_open'] == false) {
+        _acceptStatus({'_status': 0});
+        return false;
+      }
+      if (res['_status'] != 200 || res['slots'] is! List) {
+        return false;
+      }
+      final serverEpoch = res['server_epoch'];
+      if (serverEpoch is int) {
+        final localSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        _clockOffsetSec = serverEpoch - localSec;
+      }
+      final nowSlot = _nowServerSec() ~/ 30;
+      _signedSlots.removeWhere((k, _) => k < nowSlot - 1);
+      var added = 0;
+      for (final item in res['slots'] as List) {
+        if (item is Map) {
+          final slot = item['slot'];
+          final sig = item['sig'];
+          if (slot is int && sig is String && sig.isNotEmpty) {
+            _signedSlots[slot] = sig;
+            added++;
+          }
+        }
+      }
+      return added > 0;
+    } finally {
+      _fetchingSlots = false;
     }
   }
 
@@ -2856,16 +2961,47 @@ class _StudentTokenPageState extends State<StudentTokenPage>
       (_status?['status'] ?? '').toString().toLowerCase() == 'open';
 
   void _updateSlot() {
-    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final nowSec = _nowServerSec();
     final slot = nowSec ~/ 30;
     final left = 30 - (nowSec % 30);
+    final counterId = (_status?['counter_id'] ?? '').toString();
+    // Proactively prefetch the next signed slot so 30s rotation has zero flicker.
+    if (!_signedSlots.containsKey(slot + 1) &&
+        !_fetchingSlots &&
+        counterId.isNotEmpty) {
+      unawaited(
+        _fetchSignedSlots(counterId).then((_) {
+          if (mounted && _qrData != null && !_isVerified) {
+            _updateSlot();
+          }
+        }),
+      );
+    }
     if (_slot == slot && _qrData != null) {
       if (_secondsLeft != left) setState(() => _secondsLeft = left);
       return;
     }
+    final sig = _signedSlots[slot];
+    if (sig == null || sig.isEmpty) {
+      if (!_fetchingSlots && counterId.isNotEmpty) {
+        unawaited(
+          _fetchSignedSlots(counterId).then((ok) {
+            if (!mounted || _isVerified) return;
+            if (ok) {
+              _updateSlot();
+            } else {
+              setState(() {
+                _scanFailed = true;
+                _qrData = null;
+                _slot = null;
+              });
+            }
+          }),
+        );
+      }
+      return;
+    }
     _slot = slot;
-    final counterId = (_status?['counter_id'] ?? '').toString();
-    final sig = _signQrPayload(widget.netId, widget.hostelId, counterId, slot);
     final payload = jsonEncode({
       'user_id': widget.netId,
       'hostel_id': widget.hostelId,
@@ -3939,13 +4075,12 @@ class _CounterPortalState extends State<CounterPortal>
           );
           return;
         }
-        final expected = _signQrPayload(uid, hid, cid, slotVal);
-        if (sig.isEmpty || sig != expected) {
+        if (sig.isEmpty) {
           _showResult(
             'RED',
             'INVALID QR',
             uid,
-            'Forged or tampered QR signature',
+            'Missing QR signature',
           );
           return;
         }

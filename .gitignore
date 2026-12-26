@@ -50,7 +50,6 @@ app.*.map.json
 # Rust build output and local Flutter crash screenshots
 /backend/target/
 /flutter_*.png
-/demo_meal_report_50_users.xlsx
 
 # Local credentials
 .env

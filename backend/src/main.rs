@@ -318,12 +318,9 @@ async fn handle_menu_update(state: &AppState, req: Request) -> Result<Response<B
         return json_response(403, serde_json::json!({ "error": "Unauthorized" }));
     }
 
-    let payload: MenuUpdateRequest = match req.body() {
-        Body::Text(t) => serde_json::from_str(t)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Binary(b) => serde_json::from_slice(b)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Empty => return json_response(400, serde_json::json!({ "error": "Empty body" })),
+    let payload: MenuUpdateRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
     };
 
     let local_day = Utc::now() + chrono::Duration::minutes(330);
@@ -487,12 +484,9 @@ async fn handle_notice_create(state: &AppState, req: Request) -> Result<Response
         return json_response(403, serde_json::json!({ "error": "Unauthorized" }));
     }
 
-    let payload: NoticeRequest = match req.body() {
-        Body::Text(t) => serde_json::from_str(t)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Binary(b) => serde_json::from_slice(b)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Empty => return json_response(400, serde_json::json!({ "error": "Empty body" })),
+    let payload: NoticeRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
     };
 
     let now = Utc::now().to_rfc3339();
@@ -857,12 +851,9 @@ async fn handle_counter_start(state: &AppState, req: Request) -> Result<Response
         return json_response(403, serde_json::json!({ "error": "Unauthorized" }));
     }
 
-    let payload: CounterStartRequest = match req.body() {
-        Body::Text(t) => serde_json::from_str(t)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Binary(b) => serde_json::from_slice(b)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Empty => return json_response(400, serde_json::json!({ "error": "Empty body" })),
+    let payload: CounterStartRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
     };
 
     // A distribution serves one hostel. Isolated test deployments use their own prefix.
@@ -941,13 +932,27 @@ async fn handle_counter_start(state: &AppState, req: Request) -> Result<Response
     )
 }
 
+fn sign_qr_slot(
+    user_id: &str,
+    hostel_id: &str,
+    counter_id: &str,
+    slot: i64,
+    secret: &str,
+) -> Result<String, Error> {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let msg = format!("{user_id}|{hostel_id}|{counter_id}|{slot}");
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
+        .map_err(|e| lambda_http::Error::from(format!("HMAC error: {e}")))?;
+    mac.update(msg.as_bytes());
+    let expected_full = hex::encode(mac.finalize().into_bytes());
+    Ok(expected_full[..16].to_string())
+}
+
 async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<Body>, Error> {
-    let payload: CounterScanRequest = match req.body() {
-        Body::Text(t) => serde_json::from_str(t)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Binary(b) => serde_json::from_slice(b)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Empty => return json_response(400, serde_json::json!({ "error": "Empty body" })),
+    let payload: CounterScanRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
     };
 
     let meal_type = payload.meal_type.to_lowercase();
@@ -965,8 +970,6 @@ async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<
         );
     }
     if let (Some(slot), Some(sig)) = (payload.slot, payload.sig.as_deref()) {
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
         let current_slot = Utc::now().timestamp() / 30;
         if current_slot.abs_diff(slot) > 1 {
             return json_response(
@@ -978,15 +981,13 @@ async fn handle_counter_scan(state: &AppState, req: Request) -> Result<Response<
         if secret.is_empty() {
             return Err("Missing QR_HMAC_SECRET".into());
         }
-        let msg = format!(
-            "{}|{}|{}|{}",
-            payload.user_id, payload.hostel_id, payload.counter_id, slot
-        );
-        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
-            .map_err(|e| lambda_http::Error::from(format!("HMAC error: {e}")))?;
-        mac.update(msg.as_bytes());
-        let expected_full = hex::encode(mac.finalize().into_bytes());
-        let expected = &expected_full[..16];
+        let expected = sign_qr_slot(
+            &payload.user_id,
+            &payload.hostel_id,
+            &payload.counter_id,
+            slot,
+            &secret,
+        )?;
         if sig != expected {
             return json_response(
                 403,
@@ -1128,12 +1129,9 @@ async fn handle_counter_close(state: &AppState, req: Request) -> Result<Response
         return json_response(403, serde_json::json!({ "error": "Unauthorized" }));
     }
 
-    let payload: CounterCloseRequest = match req.body() {
-        Body::Text(t) => serde_json::from_str(t)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Binary(b) => serde_json::from_slice(b)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Empty => return json_response(400, serde_json::json!({ "error": "Empty body" })),
+    let payload: CounterCloseRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
     };
 
     // A distribution serves one hostel. Isolated test deployments use their own prefix.
@@ -1579,12 +1577,9 @@ struct LoginRequest {
 }
 
 async fn handle_login(state: &AppState, req: Request) -> Result<Response<Body>, Error> {
-    let payload: LoginRequest = match req.body() {
-        Body::Text(t) => serde_json::from_str(t)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Binary(b) => serde_json::from_slice(b)
-            .map_err(|e| lambda_http::Error::from(format!("Invalid JSON: {e}")))?,
-        Body::Empty => return json_response(400, serde_json::json!({ "error": "Empty body" })),
+    let payload: LoginRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
     };
 
     let net_id = payload.net_id.trim().to_string();
@@ -1727,6 +1722,17 @@ async fn handle_token_state(state: &AppState, req: Request) -> Result<Response<B
             result["scanned"] = true.into();
             result["scanned_epoch"] = epoch.into();
             result["meal_type"] = attr_str(row, "meal_type").into();
+        } else {
+            let active = state
+                .ddb
+                .get_item()
+                .table_name(&state.scans_table)
+                .key("pk", AttributeValue::S(format!("ACTIVE_QR#{id}")))
+                .key("sk", AttributeValue::S(user.to_owned()))
+                .consistent_read(true)
+                .send()
+                .await?;
+            result["qr_generated"] = active.item().is_some().into();
         }
         let mut response = json_response(200, result)?;
         response
@@ -1790,10 +1796,120 @@ async fn handle_student_scan_status(
         );
     }
 
+    let active = state
+        .ddb
+        .get_item()
+        .table_name(&state.scans_table)
+        .key("pk", AttributeValue::S(format!("ACTIVE_QR#{counter_id}")))
+        .key("sk", AttributeValue::S(user_id.to_string()))
+        .consistent_read(true)
+        .send()
+        .await?;
+
     json_response(
         200,
-        serde_json::json!({ "ok": true, "scanned": false, "counter_open": !current.is_null() }),
+        serde_json::json!({
+            "ok": true,
+            "scanned": false,
+            "counter_open": !current.is_null(),
+            "qr_generated": active.item().is_some()
+        }),
     )
+}
+
+#[derive(Deserialize)]
+struct TokenActivateRequest {
+    user_id: String,
+    hostel_id: String,
+    counter_id: String,
+}
+
+async fn handle_token_activate(state: &AppState, req: Request) -> Result<Response<Body>, Error> {
+    let payload: TokenActivateRequest = match parse_json_body(req.body()) {
+        Ok(p) => p,
+        Err(resp) => return Ok(resp),
+    };
+    let user_id = payload.user_id.trim();
+    let hostel_id = payload.hostel_id.trim();
+    let counter_id = payload.counter_id.trim();
+    if user_id.is_empty() || hostel_id.is_empty() || counter_id.is_empty() {
+        return json_response(
+            400,
+            serde_json::json!({ "ok": false, "error": "Missing user_id, hostel_id, or counter_id" }),
+        );
+    }
+
+    use aws_sdk_dynamodb::types::{ConditionCheck, Put, TransactWriteItem};
+    let now = Utc::now();
+    let open = ConditionCheck::builder()
+        .table_name(&state.counters_table)
+        .key("pk", AttributeValue::S(format!("HOSTEL#{hostel_id}")))
+        .key("sk", AttributeValue::S("ACTIVE".into()))
+        .condition_expression("#s = :open AND counter_id = :id")
+        .expression_attribute_names("#s", "status")
+        .expression_attribute_values(":open", AttributeValue::S("OPEN".into()))
+        .expression_attribute_values(":id", AttributeValue::S(counter_id.to_string()))
+        .build()?;
+    let marker = Put::builder()
+        .table_name(&state.scans_table)
+        .item("pk", AttributeValue::S(format!("ACTIVE_QR#{counter_id}")))
+        .item("sk", AttributeValue::S(user_id.to_string()))
+        .item("user_id", AttributeValue::S(user_id.to_string()))
+        .item("hostel_id", AttributeValue::S(hostel_id.to_string()))
+        .item("counter_id", AttributeValue::S(counter_id.to_string()))
+        .item("activated_at", AttributeValue::S(now.to_rfc3339()))
+        .item("activated_epoch", AttributeValue::N(now.timestamp().to_string()))
+        .build()?;
+
+    if let Err(error) = state
+        .ddb
+        .transact_write_items()
+        .transact_items(TransactWriteItem::builder().condition_check(open).build())
+        .transact_items(TransactWriteItem::builder().put(marker).build())
+        .send()
+        .await
+    {
+        if let Some(aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError::TransactionCanceledException(_)) =
+            error.as_service_error()
+        {
+            return json_response(
+                403,
+                serde_json::json!({ "ok": false, "counter_open": false, "error": "Counter is closed" }),
+            );
+        }
+        return Err(error.into());
+    }
+
+    let secret = env::var("QR_HMAC_SECRET").unwrap_or_default();
+    if secret.is_empty() {
+        return json_response(
+            500,
+            serde_json::json!({ "ok": false, "error": "Server signing key is not configured" }),
+        );
+    }
+
+    let now_ts = now.timestamp();
+    let current_slot = now_ts / 30;
+    let mut slots = Vec::with_capacity(3);
+    for slot in [current_slot, current_slot + 1, current_slot + 2] {
+        let sig = sign_qr_slot(user_id, hostel_id, counter_id, slot, &secret)?;
+        slots.push(serde_json::json!({ "slot": slot, "sig": sig }));
+    }
+
+    let mut response = json_response(
+        200,
+        serde_json::json!({
+            "ok": true,
+            "qr_generated": true,
+            "counter_id": counter_id,
+            "server_epoch": now_ts,
+            "slots": slots,
+        }),
+    )?;
+    response
+        .headers_mut()
+        .insert("cache-control", "private, no-store".parse()?);
+    Ok(response)
 }
 
 async fn handle_reports_list(state: &AppState, req: Request) -> Result<Response<Body>, Error> {
@@ -1859,6 +1975,38 @@ async fn handle_student_profile(state: &AppState, req: Request) -> Result<Respon
     json_response(404, serde_json::json!({ "ok": false, "error": "Student not found" }))
 }
 
+fn parse_json_body<T: serde::de::DeserializeOwned>(body: &Body) -> Result<T, Response<Body>> {
+    match body {
+        Body::Text(t) => serde_json::from_str(t).map_err(|e| {
+            Response::builder()
+                .status(400)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "ok": false, "error": format!("Invalid JSON: {e}") })
+                        .to_string(),
+                ))
+                .expect("valid 400 response")
+        }),
+        Body::Binary(b) => serde_json::from_slice(b).map_err(|e| {
+            Response::builder()
+                .status(400)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "ok": false, "error": format!("Invalid JSON: {e}") })
+                        .to_string(),
+                ))
+                .expect("valid 400 response")
+        }),
+        Body::Empty => Err(Response::builder()
+            .status(400)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "ok": false, "error": "Empty body" }).to_string(),
+            ))
+            .expect("valid 400 response")),
+    }
+}
+
 async fn router(state: AppState, req: Request) -> Result<Response<Body>, Error> {
     let method = req.method().as_str();
     let path = req.uri().path();
@@ -1870,6 +2018,7 @@ async fn router(state: AppState, req: Request) -> Result<Response<Body>, Error> 
         ),
         ("GET", "/student/profile") => handle_student_profile(&state, req).await,
         ("GET", "/student/token-state") => handle_token_state(&state, req).await,
+        ("POST", "/student/token-activate") => handle_token_activate(&state, req).await,
         ("GET", "/student/scan-status") => handle_student_scan_status(&state, req).await,
         ("GET", "/admin/reports/list") => handle_reports_list(&state, req).await,
         ("POST", "/auth/login") => handle_login(&state, req).await,
@@ -1908,4 +2057,49 @@ async fn main() -> Result<(), Error> {
         async move { router(state, req).await }
     }))
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_json_body_returns_400_on_empty_and_invalid_json() {
+        let empty = parse_json_body::<serde_json::Value>(&Body::Empty);
+        assert_eq!(empty.unwrap_err().status().as_u16(), 400);
+
+        let bad = parse_json_body::<serde_json::Value>(&Body::Text("{not-json".into()));
+        assert_eq!(bad.unwrap_err().status().as_u16(), 400);
+
+        let missing = parse_json_body::<LoginRequest>(&Body::Text("{}".into()));
+        assert_eq!(missing.err().expect("expected 400 error").status().as_u16(), 400);
+    }
+
+    #[test]
+    fn parse_json_body_accepts_valid_text_and_binary() {
+        let text = parse_json_body::<LoginRequest>(&Body::Text(
+            r#"{"net_id":"u1","password":"p1"}"#.into(),
+        ))
+        .expect("valid text json");
+        assert_eq!(text.net_id, "u1");
+        assert_eq!(text.password, "p1");
+
+        let bin = parse_json_body::<LoginRequest>(&Body::Binary(
+            br#"{"net_id":"u2","password":"p2"}"#.to_vec(),
+        ))
+        .expect("valid binary json");
+        assert_eq!(bin.net_id, "u2");
+        assert_eq!(bin.password, "p2");
+    }
+
+    #[test]
+    fn qr_hmac_signature_is_16_hex_chars_and_deterministic() {
+        let sig1 = sign_qr_slot("u1", "SRM_IST_MAIN", "c1", 59933100, "test-secret")
+            .expect("sign should succeed");
+        let sig2 = sign_qr_slot("u1", "SRM_IST_MAIN", "c1", 59933100, "test-secret")
+            .expect("sign should succeed");
+        assert_eq!(sig1, sig2);
+        assert_eq!(sig1.len(), 16);
+        assert!(sig1.chars().all(|c| c.is_ascii_hexdigit()));
+    }
 }

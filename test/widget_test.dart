@@ -319,6 +319,18 @@ void main() {
               'scanned': scanned,
               'meal_type': 'nonveg',
             },
+            signToken: (counter) async {
+              final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+              final slot = nowSec ~/ 30;
+              return {
+                '_status': 200,
+                'server_epoch': nowSec,
+                'slots': [
+                  {'slot': slot, 'sig': '0123456789abcdef'},
+                  {'slot': slot + 1, 'sig': 'fedcba9876543210'},
+                ],
+              };
+            },
           ),
         ),
       );
@@ -433,6 +445,18 @@ void main() {
             'status': 'open',
           },
           readScan: (_) async => {'_status': 200, 'scanned': false},
+          signToken: (_) async {
+            final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+            final slot = nowSec ~/ 30;
+            return {
+              '_status': 200,
+              'server_epoch': nowSec,
+              'slots': [
+                {'slot': slot, 'sig': '0123456789abcdef'},
+                {'slot': slot + 1, 'sig': 'fedcba9876543210'},
+              ],
+            };
+          },
         ),
       ),
     );
